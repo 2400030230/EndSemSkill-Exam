@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Notes — Simple App</title>
+  <style>
+    :root{--bg:#f7fafc;--card:#ffffff;--muted:#6b7280;--accent:#2563eb}
+    *{box-sizing:border-box}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:0;background:var(--bg);color:#0f172a}
+    .container{max-width:900px;margin:32px auto;padding:20px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{font-size:1.25rem;margin:0}
+    .card{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 6px 18px rgba(15,23,42,0.06)}
+    form{display:grid;grid-template-columns:1fr auto;gap:12px}
+    input[type="text"], textarea{width:100%;padding:10px;border:1px solid #e6eef8;border-radius:8px;font-size:0.95rem}
+    textarea{min-height:80px;resize:vertical}
+    .btn{background:var(--accent);color:#fff;border:none;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .btn.secondary{background:#e6eef8;color:#04327b}
+    .controls{display:flex;gap:8px;align-items:center}
+    .notes-list{margin-top:16px;display:grid;gap:10px}
+    .note{padding:12px;border-radius:10px;border:1px solid #eef2ff;background:linear-gradient(180deg,#fff,#fcfdff)}
+    .note h3{margin:0 0 6px 0;font-size:1rem}
+    .note p{margin:0 0 8px 0;color:var(--muted)}
+    .meta{font-size:0.8rem;color:var(--muted);margin-bottom:8px}
+    .note-actions{display:flex;gap:8px}
+    .note-actions button{padding:6px 8px;border-radius:8px;border:1px solid transparent;background:#fff;cursor:pointer}
+    .note-actions button.edit{border-color:#c7defb}
+    .note-actions button.delete{border-color:#fcdcdc}
+    .empty{padding:28px;text-align:center;color:var(--muted)}
+    @media (max-width:640px){form{grid-template-columns:1fr}header{flex-direction:column;align-items:flex-start;gap:8px}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Student Notes</h1>
+        <div style="color:var(--muted);font-size:0.9rem">Add, edit, and delete notes — stored in your browser</div>
+      </div>
+      <div class="controls">
+        <button id="clearAll" class="btn secondary">Clear All</button>
+      </div>
+    </header>
+
+    <section class="card" aria-label="Add or edit note">
+      <form id="noteForm">
+        <div>
+          <input id="title" type="text" placeholder="Title (optional)" aria-label="Note title" />
+          <textarea id="body" placeholder="Write your note here..." aria-label="Note body"></textarea>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-start">
+          <button id="saveBtn" class="btn" type="submit">Add Note</button>
+          <button id="cancelEdit" class="btn secondary" type="button" style="display:none">Cancel Edit</button>
+        </div>
+      </form>
+    </section>
+
+    <section style="margin-top:18px">
+      <div class="card">
+        <h2 style="font-size:1rem;margin:0 0 10px 0">Saved Notes</h2>
+        <div id="notes" class="notes-list" aria-live="polite">
+          <!-- notes injected here -->
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Simple notes app using localStorage
+    const STORAGE_KEY = 'studentNotes_v1';
+
+    const noteForm = document.getElementById('noteForm');
+    const titleInput = document.getElementById('title');
+    const bodyInput = document.getElementById('body');
+    const saveBtn = document.getElementById('saveBtn');
+    const cancelEditBtn = document.getElementById('cancelEdit');
+    const notesContainer = document.getElementById('notes');
+    const clearAllBtn = document.getElementById('clearAll');
+
+    let notes = [];
+    let editId = null; // when editing, holds note id
+
+    // helpers
+    function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+    function formatDate(ts){ const d=new Date(ts); return d.toLocaleString(); }
+
+    function loadNotes(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        notes = raw ? JSON.parse(raw) : [];
+      }catch(e){ console.error('Failed to load notes', e); notes = []; }
+    }
+
+    function saveNotes(){
+      try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(notes)); }
+      catch(e){ console.error('Failed to save notes', e); }
+    }
+
+    function renderNotes(){
+      notesContainer.innerHTML = '';
+      if(!notes.length){
+        notesContainer.innerHTML = '<div class="empty">No notes yet — write your first note above.</div>';
+        return;
+      }
+
+      notes.slice().reverse().forEach(note => {
+        const el = document.createElement('article');
+        el.className = 'note';
+        el.setAttribute('data-id', note.id);
+
+        el.innerHTML = `
+          <div class="meta">${escapeHtml(note.title || 'Untitled')} &middot; <span title="${note.updatedAt}">${formatDate(note.updatedAt)}</span></div>
+          <h3>${escapeHtml(note.title || '')}</h3>
+          <p>${escapeHtml(note.body || '')}</p>
+          <div class="note-actions">
+            <button class="edit" aria-label="Edit note">Edit</button>
+            <button class="delete" aria-label="Delete note">Delete</button>
+          </div>
+        `;
+
+        const editBtn = el.querySelector('.edit');
+        const delBtn = el.querySelector('.delete');
+
+        editBtn.addEventListener('click', ()=> startEdit(note.id));
+        delBtn.addEventListener('click', ()=> removeNote(note.id));
+
+        notesContainer.appendChild(el);
+      });
+    }
+
+    function addNote(title, body){
+      const note = { id: uid(), title: title.trim(), body: body.trim(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      notes.push(note);
+      saveNotes();
+      renderNotes();
+    }
+
+    function startEdit(id){
+      const note = notes.find(n=>n.id===id);
+      if(!note) return;
+      editId = id;
+      titleInput.value = note.title;
+      bodyInput.value = note.body;
+      saveBtn.textContent = 'Update Note';
+      cancelEditBtn.style.display = 'inline-block';
+      titleInput.focus();
+    }
+
+    function cancelEdit(){
+      editId = null;
+      noteForm.reset();
+      saveBtn.textContent = 'Add Note';
+      cancelEditBtn.style.display = 'none';
+    }
+
+    function updateNote(id, title, body){
+      const note = notes.find(n=>n.id===id);
+      if(!note) return;
+      note.title = title.trim();
+      note.body = body.trim();
+      note.updatedAt = new Date().toISOString();
+      saveNotes();
+      renderNotes();
+      cancelEdit();
+    }
+
+    function removeNote(id){
+      if(!confirm('Delete this note?')) return;
+      notes = notes.filter(n=>n.id!==id);
+      saveNotes();
+      renderNotes();
+    }
+
+    function clearAll(){
+      if(!notes.length) return;
+      if(!confirm('Remove ALL notes? This cannot be undone.')) return;
+      notes = []; saveNotes(); renderNotes();
+    }
+
+    noteForm.addEventListener('submit', (e)=>{
+      e.preventDefault();
+      const title = titleInput.value || '';
+      const body = bodyInput.value || '';
+      if(!title.trim() && !body.trim()){ alert('Please write something in the note.'); return; }
+      if(editId) updateNote(editId, title, body);
+      else addNote(title, body);
+      noteForm.reset();
+    });
+
+    cancelEditBtn.addEventListener('click', cancelEdit);
+
+    clearAllBtn.addEventListener('click', clearAll);
+
+    // small XSS-safe text renderer
+    function escapeHtml(str){
+      if(!str) return '';
+      return String(str).replace(/[&<>"]/g, function(s){
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[s];
+      }).replace(/\n/g,'<br>');
+    }
+
+    // init
+    loadNotes(); renderNotes();
+
+    // expose to window for debugging (optional)
+    window._notesApp = { loadNotes, saveNotes, renderNotes, notes };
+  </script>
+</body>
+</html>
